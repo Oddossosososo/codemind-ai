@@ -13,7 +13,7 @@ const FALLBACK_MODEL = process.env.GROQ_FALLBACK_MODEL || (MODEL === "openai/gpt
 const GITHUB_APP_ID = process.env.GITHUB_APP_ID;
 const GITHUB_CLIENT_ID = process.env.GITHUB_CLIENT_ID;
 const GITHUB_CLIENT_SECRET = process.env.GITHUB_CLIENT_SECRET;
-const GITHUB_PRIVATE_KEY = (process.env.GITHUB_PRIVATE_KEY || "").replace(/\n/g, "\n");
+const GITHUB_PRIVATE_KEY = (process.env.GITHUB_PRIVATE_KEY || "").replace(/\\n/g, "\n").trim();
 const GITHUB_OWNER = (process.env.GITHUB_OWNER || "Oddossosososo").toLowerCase();
 const GITHUB_CALLBACK_URL = process.env.GITHUB_CALLBACK_URL ||
   "https://codemind-ai-l8ix.onrender.com/auth/github/callback";
