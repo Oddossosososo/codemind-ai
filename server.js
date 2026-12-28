@@ -9,6 +9,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const API_KEY = process.env.GROQ_API_KEY;
 const MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 const FALLBACK_MODEL = process.env.GROQ_FALLBACK_MODEL || (MODEL === "openai/gpt-oss-20b" ? "openai/gpt-oss-120b" : "openai/gpt-oss-20b");
+const WEB_SEARCH_MODEL = process.env.GROQ_WEB_SEARCH_MODEL || "openai/gpt-oss-120b";
 
 const GITHUB_APP_ID = process.env.GITHUB_APP_ID;
 const GITHUB_CLIENT_ID = process.env.GITHUB_CLIENT_ID;
@@ -916,38 +917,43 @@ function decodeSearchHtml(value) {
 const gdLiveCache = new Map();
 
 async function fetchGDBrowserJSON(path, cacheMs = 30000) {
-  const key = String(path);
+  const key = String(path || "").replace(/^\/+/, "");
   const cached = gdLiveCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.data;
 
-  const response = await fetch("https://gdbrowser.com/api/" + key, {
-    headers: { "Accept": "application/json", "User-Agent": "CodeMind AI-AI/1.0" },
-    signal: AbortSignal.timeout(12000)
-  });
-  if (!response.ok) throw new Error("GDBrowser returned HTTP " + response.status);
-  const data = await response.json();
-  if (data === null || data === undefined || data === "-1" ||
-      (typeof data === "object" && !Array.isArray(data) && data.error)) {
-    throw new Error("GDBrowser returned no data");
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await fetch("https://gdbrowser.com/api/" + key, {
+        headers: {
+          "Accept": "application/json",
+          "User-Agent": "Mozilla/5.0 (compatible; CodeMindAI/2.0; +https://github.com/Oddossosososo/codemind-ai)",
+          "Referer": "https://gdbrowser.com/"
+        },
+        signal: AbortSignal.timeout(15000)
+      });
+      if (!response.ok) throw new Error("GDBrowser returned HTTP " + response.status);
+      const data = await response.json();
+      if (data === null || data === undefined || data === "-1" ||
+          (typeof data === "object" && !Array.isArray(data) && data.error)) {
+        throw new Error("GDBrowser returned an error or empty response");
+      }
+      gdLiveCache.set(key, { data, expiresAt: Date.now() + cacheMs });
+      if (gdLiveCache.size > 100) gdLiveCache.delete(gdLiveCache.keys().next().value);
+      return data;
+    } catch (error) {
+      lastError = error;
+      if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 350));
+    }
   }
-  gdLiveCache.set(key, { data, expiresAt: Date.now() + cacheMs });
-  if (gdLiveCache.size > 100) {
-    const oldestKey = gdLiveCache.keys().next().value;
-    gdLiveCache.delete(oldestKey);
-  }
-  return data;
+  throw new Error("GDBrowser is currently unavailable: " + (lastError?.message || "request failed"));
 }
 
 async function fetchGDBrowserLevel(levelId) {
   const cleanId = String(levelId || "");
   if (!/^\d{1,12}$/.test(cleanId)) return null;
-  const response = await fetch("https://gdbrowser.com/api/level/" + encodeURIComponent(cleanId), {
-    headers: { "Accept": "application/json", "User-Agent": "CodeMind AI-AI/1.0" },
-    signal: AbortSignal.timeout(15000)
-  });
-  if (!response.ok) throw new Error("GDBrowser level API returned HTTP " + response.status);
-  const data = await response.json();
-  if (!data || String(data.id || "") !== cleanId || !data.name) return null;
+  const data = await fetchGDBrowserJSON("level/" + encodeURIComponent(cleanId), 30000);
+  if (!data || String(data.id ?? "") !== cleanId || !data.name) return null;
   return {
     ...data,
     id: cleanId,
@@ -966,6 +972,7 @@ async function fetchGDBrowserLevelSearch(query) {
   const failures = [];
   for (const searchUrl of [
     "https://gdbrowser.com/api/search?query=" + encodeURIComponent(cleanQuery),
+    "https://gdbrowser.com/api/search?q=" + encodeURIComponent(cleanQuery),
     "https://gdbrowser.com/api/search/" + encodeURIComponent(cleanQuery)
   ]) {
     try {
@@ -1068,6 +1075,29 @@ function parseGenericSearchHtml(html) {
   return results.slice(0,8);
 }
 
+async function fetchGoogleCseResults(query) {
+  const apiKey = process.env.GOOGLE_CSE_API_KEY;
+  const searchEngineId = process.env.GOOGLE_CSE_ID;
+  if (!apiKey || !searchEngineId) return [];
+  const url = "https://www.googleapis.com/customsearch/v1?key=" +
+    encodeURIComponent(apiKey) + "&cx=" + encodeURIComponent(searchEngineId) +
+    "&num=10&q=" + encodeURIComponent(query);
+  const response = await fetch(url, {
+    headers: { "Accept": "application/json" },
+    signal: AbortSignal.timeout(12000)
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = payload?.error?.message || "Google Custom Search HTTP " + response.status;
+    throw new Error(String(message).slice(0, 240));
+  }
+  return (payload.items || []).map(item => ({
+    title: String(item.title || "").slice(0, 180),
+    url: cleanSearchUrl(item.link),
+    snippet: String(item.snippet || "").slice(0, 900)
+  })).filter(item => item.title && item.url);
+}
+
 async function fetchBingResults(query) {
   const xml = await fetchSearchText(
     "https://www.bing.com/search?format=rss&q=" + encodeURIComponent(query),
@@ -1133,14 +1163,22 @@ app.post("/api/search", async (req, res) => {
 
   // Prefer several independent sources. DuckDuckGo is a last-resort fallback,
   // so its throttling does not take down the whole search feature.
-  const primary = await Promise.allSettled([
+  const primarySources = [];
+  const primaryLabels = [];
+  if (process.env.GOOGLE_CSE_API_KEY && process.env.GOOGLE_CSE_ID) {
+    primarySources.push(fetchGoogleCseResults(query));
+    primaryLabels.push("Google Programmable Search");
+  }
+  primarySources.push(
     fetchBingResults(query),
     fetchGoogleResults(query),
     fetchMojeekResults(query),
     fetchWikipediaResults(query)
-  ]);
+  );
+  primaryLabels.push("Bing RSS", "Google HTML", "Mojeek", "Wikipedia");
+  const primary = await Promise.allSettled(primarySources);
   const providers = [];
-  const labels = ["Bing RSS", "Google", "Mojeek", "Wikipedia"];
+  const labels = primaryLabels;
   primary.forEach((source, index) => {
     if (source.status === "fulfilled" && source.value.length) {
       addResults(source.value);
@@ -1449,6 +1487,9 @@ app.post("/api/chat", consumeChatQuota, async (req, res) => {
     return res.status(400).json({ error: "Your latest message must be a user message." });
   }
 
+  const incomingLatestUserMessage = allowed[allowed.length - 1].content;
+  const webSearchRequested = req.body?.webSearch === true || /\\b(search the web|web search|google|search for|look up|research|latest|current|today|this week|recent|breaking news|news about|sources for)\\b/i.test(incomingLatestUserMessage);
+
   let systemContent = SYSTEM_PROMPT;
   const userPreferences = typeof req.body?.preferences === "string"
     ? req.body.preferences.trim().slice(0, 12000)
@@ -1750,6 +1791,7 @@ app.post("/api/chat", consumeChatQuota, async (req, res) => {
   }
 
   const callGroqModel = async model => {
+    const effectiveModel = webSearchRequested ? WEB_SEARCH_MODEL : model;
     const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -1757,9 +1799,11 @@ app.post("/api/chat", consumeChatQuota, async (req, res) => {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model,
+        model: effectiveModel,
         messages: [{ role: "system", content: systemContent }, ...allowed],
         temperature: 0.6,
+        reasoning_effort: webSearchRequested ? "low" : "high",
+        ...(webSearchRequested ? { tool_choice: "required", tools: [{ type: "browser_search" }] } : {}),
         max_completion_tokens: 4096
       }),
       signal: AbortSignal.timeout(60000)
@@ -1845,10 +1889,10 @@ Score 0-100 based on correctness, relevance, completeness, reasoning quality, an
       const draft = await callGroqModel(MODEL);
       try {
         const checked = await evaluateAndImproveReply(draft, MODEL);
-        return res.json({ ...checked, provider: "Groq", model: MODEL });
+        return res.json({ ...checked, provider: webSearchRequested ? "Groq Browser Search" : "Groq", model: webSearchRequested ? WEB_SEARCH_MODEL : MODEL, webSearched: webSearchRequested });
       } catch (evaluationError) {
         console.warn("AI self-evaluation skipped:", evaluationError.message);
-        return res.json({ reply: draft, aiScore: null, provider: "Groq", model: MODEL });
+        return res.json({ reply: draft, aiScore: null, provider: webSearchRequested ? "Groq Browser Search" : "Groq", model: webSearchRequested ? WEB_SEARCH_MODEL : MODEL, webSearched: webSearchRequested });
       }
     } catch (primaryError) {
       const shouldFallback = primaryError.status === 429 || primaryError.status >= 500 || !primaryError.status;
