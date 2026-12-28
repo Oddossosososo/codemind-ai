@@ -1010,6 +1010,63 @@ async function fetchGDBrowserLevelSearch(query) {
   }
   return [];
 }
+app.get("/api/gd/health", (_req, res) => {
+  res.json({
+    provider: "GDBrowser",
+    baseUrl: "https://gdbrowser.com/api/",
+    supportedActions: ["level", "search", "profile", "daily", "weekly", "leaderboard"],
+    note: "GDBrowser is a community API and may be unavailable or rate-limited. This endpoint reports configuration, not live uptime."
+  });
+});
+
+app.post("/api/gd", async (req, res) => {
+  const action = String(req.body?.action || "").trim().toLowerCase();
+  const query = String(req.body?.query || "").trim().slice(0, 100);
+  const id = String(req.body?.id || "").trim();
+  const sourceBase = "https://gdbrowser.com/";
+  try {
+    let data;
+    let source;
+    if (action === "level") {
+      if (!/^\d{1,12}$/.test(id)) return res.status(400).json({ error: "A numeric Geometry Dash level ID is required." });
+      data = await fetchGDBrowserLevel(id);
+      if (!data) return res.status(404).json({ error: "GDBrowser returned no level for that ID." });
+      source = sourceBase + "level/" + encodeURIComponent(id);
+    } else if (action === "search") {
+      if (!query) return res.status(400).json({ error: "Enter a level name to search." });
+      data = await fetchGDBrowserLevelSearch(query);
+      source = sourceBase + "levels/search?name=" + encodeURIComponent(query);
+    } else if (action === "profile") {
+      if (!query) return res.status(400).json({ error: "Enter a Geometry Dash username." });
+      data = await fetchGDBrowserJSON("profile/" + encodeURIComponent(query), 60000);
+      source = sourceBase + "profile/" + encodeURIComponent(query);
+    } else if (action === "daily" || action === "weekly") {
+      data = await fetchGDBrowserJSON("level/" + action, 30000);
+      source = sourceBase + action;
+    } else if (action === "leaderboard") {
+      data = await fetchGDBrowserJSON("leaderboard?count=10", 60000);
+      source = sourceBase + "leaderboard";
+    } else {
+      return res.status(400).json({ error: "Unsupported action. Use level, search, profile, daily, weekly or leaderboard." });
+    }
+    return res.json({
+      provider: "GDBrowser",
+      action,
+      data,
+      source,
+      retrievedAt: new Date().toISOString()
+    });
+  } catch (error) {
+    console.warn("GDBrowser API request failed:", action, error.message);
+    return res.status(502).json({
+      error: "GDBrowser is currently unavailable or rate-limited. " + String(error.message || "").slice(0, 220),
+      provider: "GDBrowser",
+      action,
+      retryable: true
+    });
+  }
+});
+
 const webSearchCache = new Map();
 
 function decodeSearchText(value) {
@@ -1488,7 +1545,7 @@ app.post("/api/chat", consumeChatQuota, async (req, res) => {
   }
 
   const incomingLatestUserMessage = allowed[allowed.length - 1].content;
-  const webSearchRequested = req.body?.webSearch === true || /\\b(search the web|web search|google|search for|look up|research|latest|current|today|this week|recent|breaking news|news about|sources for)\\b/i.test(incomingLatestUserMessage);
+  const webSearchRequested = req.body?.webSearch === true || /\b(search the web|web search|google|search for|look up|research|latest|current|today|this week|recent|breaking news|news about|sources for)\b/i.test(incomingLatestUserMessage);
 
   let systemContent = SYSTEM_PROMPT;
   const userPreferences = typeof req.body?.preferences === "string"
