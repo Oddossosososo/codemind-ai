@@ -9,7 +9,9 @@ A coding-focused AI workspace built with HTML, CSS, JavaScript, Node.js, Express
 - Multi-pass answer review: draft generation, quality evaluation, and targeted revision when the evaluator detects meaningful issues
 - Coding help for planning, debugging, refactoring, and explaining software
 - GitHub App integration for owner-authenticated repository access and reviewed file workflows
-- Geometry Dash lookups through GDBrowser
+- Automatic live web search through Groq's built-in browser search (GPT-OSS 120B)
+- Optional Google Programmable Search integration for public Google-indexed results
+- Geometry Dash API routes for level details/search, player profiles, daily/weekly levels, and leaderboards through GDBrowser
 - Live room and guest-to-owner inbox endpoints
 - Essay evaluation endpoint
 - Configurable system prompt and model selection through environment variables
@@ -47,10 +49,17 @@ CodeMind is instructed to break complex tasks into steps, check assumptions and 
 - `GROQ_API_KEY`: private server-side API key
 - `GROQ_MODEL`: primary model (defaults to `openai/gpt-oss-120b`)
 - `GROQ_FALLBACK_MODEL`: fallback model
+- `GROQ_WEB_SEARCH_MODEL`: GPT-OSS model used for built-in browser search (must support Groq browser search)
+- `GOOGLE_CSE_API_KEY`: optional Google Programmable Search API key
+- `GOOGLE_CSE_ID`: optional Programmable Search Engine ID (`cx`)
 - `PORT`: server port (defaults to `3000`)
 - GitHub App and OAuth variables: configure only if using the GitHub integration
 
-See `.env.example` for the basic local configuration.
+See `.env.example` for the basic local configuration. Web search is automatically enabled for requests asking to search, research, look up, or retrieve current information. Groq's built-in browser search is used for those chat requests. The `/api/search` endpoint also uses Google Programmable Search when both Google variables are configured, then falls back to other public search sources. Google access is limited to the public web results exposed by the configured search engine; it is not unrestricted access to Google's private systems or complete index.
+
+### Geometry Dash API
+
+The backend exposes `POST /api/gd` with JSON actions `level` (numeric `id`), `search` (`query`), `profile` (`query`), `daily`, `weekly`, and `leaderboard`. `GET /api/gd/health` lists supported actions. Chat requests also perform matching GDBrowser lookups automatically. GDBrowser is a third-party community API and may be offline or rate-limited; CodeMind retries requests and reports failures rather than making up game data.
 
 ## Deployment and security
 
