@@ -1,20 +1,29 @@
-# CodeMind AI
+# CodeMind AI 2.0
 
-A personal, coding-focused AI workspace built with HTML, CSS, JavaScript, Node.js, and Groq.
+A coding-focused AI workspace built with HTML, CSS, JavaScript, Node.js, Express, and Groq.
 
-## Features
+## Core capabilities
 
-- Clean chat workspace with coding-focused starter prompts
-- Groq API calls happen on the Node.js server
-- GPT-OSS 120B is the default model (configurable)
-- Recent conversation history is stored in the current browser's localStorage
-- Mobile-friendly layout
-- No API key is included in frontend code
+- Chat workspace with conversation history stored in the browser
+- Server-side Groq integration with configurable primary and fallback models
+- Multi-pass answer review: draft generation, quality evaluation, and targeted revision when the evaluator detects meaningful issues
+- Coding help for planning, debugging, refactoring, and explaining software
+- GitHub App integration for owner-authenticated repository access and reviewed file workflows
+- Automatic live web search through Groq's built-in browser search (GPT-OSS 120B)
+- Optional Google Programmable Search integration for public Google-indexed results
+- Geometry Dash API routes for level details/search, player profiles, daily/weekly levels, and leaderboards through GDBrowser
+- Live room and guest-to-owner inbox endpoints
+- Essay evaluation endpoint
+- Configurable system prompt and model selection through environment variables
+
+## Reliability approach
+
+CodeMind is instructed to break complex tasks into steps, check assumptions and edge cases, distinguish verified information from uncertainty, and avoid claiming tests or actions that did not happen. Its internal answer evaluator checks correctness, task coverage, code safety, API accuracy, and unsupported claims. The evaluator is a quality-control pass, not model training or a benchmark.
 
 ## Requirements
 
 - Node.js 20 or newer
-- A Groq API key, subject to Groq's account eligibility and usage limits
+- A Groq API key, subject to Groq account eligibility and usage limits
 
 ## Run locally
 
@@ -26,7 +35,7 @@ A personal, coding-focused AI workspace built with HTML, CSS, JavaScript, Node.j
    ```
 
 3. Copy `.env.example` to `.env`.
-4. Put your Groq key in `.env` as `GROQ_API_KEY`.
+4. Add your private key as `GROQ_API_KEY`.
 5. Start the server:
 
    ```bash
@@ -38,15 +47,27 @@ A personal, coding-focused AI workspace built with HTML, CSS, JavaScript, Node.j
 ## Configuration
 
 - `GROQ_API_KEY`: private server-side API key
-- `GROQ_MODEL`: model ID (defaults to `openai/gpt-oss-120b`)
-- `PORT`: local server port (defaults to `3000`)
+- `GROQ_MODEL`: primary model (defaults to `openai/gpt-oss-120b`)
+- `GROQ_FALLBACK_MODEL`: fallback model
+- `GROQ_WEB_SEARCH_MODEL`: GPT-OSS model used for built-in browser search (must support Groq browser search)
+- `GOOGLE_CSE_API_KEY`: optional Google Programmable Search API key
+- `GOOGLE_CSE_ID`: optional Programmable Search Engine ID (`cx`)
+- `PORT`: server port (defaults to `3000`)
+- GitHub App and OAuth variables: configure only if using the GitHub integration
 
-## Important security notes
+See `.env.example` for the basic local configuration. Web search is automatically enabled for requests asking to search, research, look up, or retrieve current information. Groq's built-in browser search is used for those chat requests. The `/api/search` endpoint also uses Google Programmable Search when both Google variables are configured, then falls back to other public search sources. Google access is limited to the public web results exposed by the configured search engine; it is not unrestricted access to Google's private systems or complete index.
 
-- Never commit `.env`, API keys, passwords, or private user data.
-- The browser chat history is stored locally on the device using localStorage. It is not cloud-synced or encrypted.
-- Do not deploy this starter as a public multi-user service without adding authentication, per-user data isolation, request limits, and abuse protection.
-- GitHub Pages cannot run this Node.js backend. Deploy the frontend and backend to a host that supports Node.js, or keep the app running locally.
+### Geometry Dash API
+
+The backend exposes `POST /api/gd` with JSON actions `level` (numeric `id`), `search` (`query`), `profile` (`query`), `daily`, `weekly`, and `leaderboard`. `GET /api/gd/health` lists supported actions. Chat requests also perform matching GDBrowser lookups automatically. GDBrowser is a third-party community API and may be offline or rate-limited; CodeMind retries requests and reports failures rather than making up game data.
+
+## Deployment and security
+
+- Never commit `.env`, API keys, private keys, passwords, or private user data.
+- Browser chat history uses localStorage; it is not cloud-synced or encrypted.
+- The live room and guest inbox currently use in-memory storage, so their messages are lost when the server restarts and are not shared across multiple server instances.
+- Do not deploy as a public multi-user service without persistent storage, authentication and isolation for private data, distributed rate limiting, and abuse protection.
+- GitHub Pages cannot run this Node.js backend. Deploy the backend to a Node.js host and configure the frontend to use its URL.
 
 ## License
 
